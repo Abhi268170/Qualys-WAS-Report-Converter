@@ -1,0 +1,12 @@
+__pycache__
+*.pyc
+.git
+.gitignore
+uploads/*
+outputs/*
+test_output.docx
+demo.mypits.org9343_VA 1.pdf
+*.md
+.env
+.venv
+venv

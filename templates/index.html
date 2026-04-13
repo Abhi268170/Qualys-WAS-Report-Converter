@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qualys WAS Report Converter</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="logo">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                    <polyline points="10 9 9 9 8 9"></polyline>
+                </svg>
+                <h1>Qualys WAS Report Converter</h1>
+            </div>
+            <p class="subtitle">Convert Qualys WAS PDF vulnerability reports into structured DOCX documents</p>
+        </header>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-messages">
+            {% for category, message in messages %}
+            <div class="alert alert-{{ category }}">
+                <span class="alert-icon">
+                    {% if category == 'error' %}&#10007;{% else %}&#10003;{% endif %}
+                </span>
+                {{ message }}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endwith %}
+
+        <form id="uploadForm" action="{{ url_for('convert') }}" method="post" enctype="multipart/form-data">
+            <div class="upload-section">
+                <div class="upload-area" id="dropZone">
+                    <div class="upload-icon">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="17 8 12 3 7 8"></polyline>
+                            <line x1="12" y1="3" x2="12" y2="15"></line>
+                        </svg>
+                    </div>
+                    <p class="upload-text">Drag & drop your Qualys WAS PDF here</p>
+                    <p class="upload-subtext">or click to browse</p>
+                    <input type="file" name="pdf_file" id="pdfFile" accept=".pdf" required>
+                    <div class="file-info" id="fileInfo" style="display:none">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                            <polyline points="14 2 14 8 20 8"></polyline>
+                        </svg>
+                        <span id="fileName"></span>
+                        <span id="fileSize"></span>
+                    </div>
+                </div>
+
+                <details class="options-panel">
+                    <summary>Advanced Options</summary>
+                    <div class="option-group">
+                        <label for="templateFile">Custom DOCX Template (optional)</label>
+                        <input type="file" name="template_file" id="templateFile" accept=".docx">
+                        <p class="help-text">
+                            {% if template_found %}
+                            A default template was found and will be used for styling.
+                            {% else %}
+                            No default template found. Upload one to apply custom styles, or a basic format will be used.
+                            {% endif %}
+                        </p>
+                    </div>
+                </details>
+            </div>
+
+            <button type="submit" class="btn-convert" id="convertBtn">
+                <span class="btn-text">Convert to DOCX</span>
+                <span class="btn-loading" style="display:none">
+                    <span class="spinner"></span>
+                    Processing...
+                </span>
+            </button>
+        </form>
+
+        <footer>
+            <p>Supports Qualys WAS (Web Application Scanning) PDF reports. Max file size: 50 MB.</p>
+        </footer>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('pdfFile');
+        const fileInfo = document.getElementById('fileInfo');
+        const fileName = document.getElementById('fileName');
+        const fileSize = document.getElementById('fileSize');
+        const form = document.getElementById('uploadForm');
+        const convertBtn = document.getElementById('convertBtn');
+
+        dropZone.addEventListener('click', () => fileInput.click());
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('dragover');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            if (e.dataTransfer.files.length) {
+                fileInput.files = e.dataTransfer.files;
+                showFileInfo(e.dataTransfer.files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length) {
+                showFileInfo(fileInput.files[0]);
+            }
+        });
+
+        function showFileInfo(file) {
+            fileName.textContent = file.name;
+            const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+            fileSize.textContent = `(${sizeMB} MB)`;
+            fileInfo.style.display = 'flex';
+            dropZone.classList.add('has-file');
+        }
+
+        form.addEventListener('submit', () => {
+            convertBtn.querySelector('.btn-text').style.display = 'none';
+            convertBtn.querySelector('.btn-loading').style.display = 'inline-flex';
+            convertBtn.disabled = true;
+        });
+    </script>
+</body>
+</html>
