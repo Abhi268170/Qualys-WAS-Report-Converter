@@ -99,8 +99,6 @@
         const form = document.getElementById('uploadForm');
         const convertBtn = document.getElementById('convertBtn');
 
-        dropZone.addEventListener('click', () => fileInput.click());
-
         dropZone.addEventListener('dragover', (e) => {
             e.preventDefault();
             dropZone.classList.add('dragover');

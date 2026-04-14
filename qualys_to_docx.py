@@ -27,43 +27,82 @@ from docx.oxml import OxmlElement
 # PDF Parsing
 # ---------------------------------------------------------------------------
 
-PAGE_HEADER = "WAS Web Application Report"
 CONFIDENTIAL_MARKER = "CONFIDENTIAL AND PROPRIETARY INFORMATION."
 
 
+def _detect_repeating_chrome(pages_lines: List[List[str]]) -> set:
+    """Detect lines that repeat verbatim across most pages — page headers/footers.
+
+    Considers the first 3 and last 3 non-empty lines of each page as candidates.
+    A line is treated as chrome if it appears in those positions on >=50% of pages.
+    """
+    from collections import Counter
+    if len(pages_lines) < 2:
+        return set()
+    candidate_counts: Counter = Counter()
+    for lines in pages_lines:
+        non_empty = [l.strip() for l in lines if l.strip()]
+        if not non_empty:
+            continue
+        seen_on_page = set(non_empty[:3]) | set(non_empty[-3:])
+        for c in seen_on_page:
+            candidate_counts[c] += 1
+    threshold = max(2, len(pages_lines) // 2)
+    return {line for line, count in candidate_counts.items() if count >= threshold}
+
+
 def extract_all_text(pdf_path: str) -> str:
-    """Extract all text from a Qualys WAS PDF, stripping page headers/footers."""
-    pages_text = []
+    """Extract all text from a Qualys WAS PDF, stripping page headers/footers.
+
+    Page chrome is detected dynamically (lines that repeat verbatim across pages),
+    so this works for any Qualys report variant — not just specific titles.
+    """
+    pages_lines: List[List[str]] = []
     with pdfplumber.open(pdf_path) as pdf:
         for page in pdf.pages:
             text = page.extract_text() or ""
-            # Strip page header
-            lines = text.split('\n')
-            cleaned = []
-            for line in lines:
-                stripped = line.strip()
-                if stripped == PAGE_HEADER:
-                    continue
-                if stripped.startswith(CONFIDENTIAL_MARKER):
-                    continue
-                if stripped.startswith("Qualys makes no warranty"):
-                    continue
-                cleaned.append(line)
-            pages_text.append('\n'.join(cleaned))
-    return '\n'.join(pages_text)
+            pages_lines.append(text.split('\n'))
+
+    chrome = _detect_repeating_chrome(pages_lines)
+
+    cleaned_pages = []
+    for lines in pages_lines:
+        cleaned = []
+        for line in lines:
+            stripped = line.strip()
+            if stripped in chrome:
+                continue
+            if stripped.startswith(CONFIDENTIAL_MARKER):
+                continue
+            if stripped.startswith("Qualys makes no warranty"):
+                continue
+            cleaned.append(line)
+        cleaned_pages.append('\n'.join(cleaned))
+    return '\n'.join(cleaned_pages)
 
 
 def parse_report_header(full_text: str) -> dict:
     """Extract top-level report metadata."""
     header = {}
 
-    m = re.search(r'(SR-\d+\s*-\s*.+?)\s*\(Main Application\)', full_text)
+    # "Web Applications (N) <app identifier>" — app may be SR-... format or a plain name
+    # (Scan Reports often use a short label like "prasoon"). Stops at next field or newline.
+    m = re.search(r'Web Applications\s*\(\d+\)\s+(.+?)(?=\s+Status\b|\n)', full_text)
     if m:
-        header['application'] = m.group(1).strip()
+        app = m.group(1).strip()
+        app = re.sub(r'\s*\(Main Application\)\s*$', '', app).strip()
+        header['application'] = app
 
-    m = re.search(r'Web Application Report\s+(\d{1,2}\s+\w+\s+\d{4})', full_text)
+    # Date appears as "<Report Type> Report DD Mon YYYY" — covers both
+    # "Web Application Report" and "Scan Report".
+    m = re.search(r'(?:Web Application|Scan) Report\s+(\d{1,2}\s+\w+\s+\d{4})', full_text)
     if m:
         header['scan_date'] = m.group(1).strip()
+
+    # OWASP Top 10 edition (2017 vs 2021) — affects URL mapping for category codes.
+    m = re.search(r'OWASP\s+Top\s*10\s*(\d{4})', full_text)
+    if m:
+        header['owasp_edition'] = m.group(1)
 
     return header
 
@@ -76,21 +115,23 @@ def split_vulnerability_blocks(full_text: str) -> List[str]:
     """
     lines = full_text.split('\n')
 
-    # Find all QID header lines that are actual entry headers
-    # Pattern: starts with 5-7 digit QID, contains "SR-" and "(Main Applicat"
+    # Find all QID header lines that are actual entry headers.
+    # Entry candidate: starts with 5-7 digit QID, NOT a category header (which
+    # ends with "(N)" count suffix), AND has URL:/Finding # within next 6 lines.
     entry_starts = []
     for i, line in enumerate(lines):
         stripped = line.strip()
-        if (re.match(r'^\d{5,7}\s+', stripped)
-                and 'SR-' in stripped
-                and '(Main Applicat' in stripped):
-            # Verify it's an entry (not a category header or duplicate QID line)
-            # Check that Finding # or URL: appears within next 6 lines
-            for j in range(1, min(7, len(lines) - i)):
-                next_line = lines[i + j].strip()
-                if next_line.startswith('URL:') or next_line.startswith('Finding'):
-                    entry_starts.append(i)
-                    break
+        if not re.match(r'^\d{5,7}\s+', stripped):
+            continue
+        # Skip category-header lines like "150622 Title(3)" — count suffix at end.
+        if re.search(r'\(\d+\)\s*$', stripped):
+            continue
+        # Verify it's an entry: URL: or Finding # appears within next 6 lines.
+        for j in range(1, min(7, len(lines) - i)):
+            next_line = lines[i + j].strip()
+            if next_line.startswith('URL:') or next_line.startswith('Finding'):
+                entry_starts.append(i)
+                break
 
     # Build blocks from entry start positions
     entries = []
@@ -145,19 +186,6 @@ def parse_vulnerability_block(block: str) -> dict:
     for line in lines:
         if re.match(r'^\d{5,7}\s+', line.strip()):
             header_line = line.strip()
-            # Check if title continues on next line before "New/Active/Re-Opened"
-            idx = lines.index(line)
-            for j in range(idx + 1, min(idx + 3, len(lines))):
-                next_line = lines[j].strip()
-                if next_line in ('New', 'Active', 'Re-Opened'):
-                    break
-                if next_line.startswith('URL:'):
-                    break
-                # Could be continuation of title
-                if '(Main Application)' not in header_line:
-                    header_line += ' ' + next_line
-                else:
-                    break
             break
 
     if header_line:
@@ -229,8 +257,15 @@ def parse_vulnerability_block(block: str) -> dict:
     if m:
         vuln['unique_id'] = m.group(1)
 
+    # Order-independent terminator: any other known metadata field label, or end-of-line.
+    # Keeps Group/OWASP/WASC parsing robust against changes in field ordering.
+    _META_TERM = (r'(?=\s+(?:First Time Detected|Last Time (?:Tested|Detected|Fixed)|'
+                  r'Times Detected|Severity|Group|CWE|OWASP|WASC|Unique\s*#|Finding\s*#|'
+                  r'URL|CVSS|Threat|Impact|Solution|Detection Information|Authentication|'
+                  r'Access Path|Parameter|Payloads|Results)\b|\n|$)')
+
     # Group
-    m = re.search(r'Group\s+([\w\s-]+?)(?:\s+First Time Detected)', block)
+    m = re.search(r'Group\s+([\w\s/&,()-]+?)' + _META_TERM, block)
     if m:
         vuln['group'] = m.group(1).strip()
 
@@ -239,17 +274,17 @@ def parse_vulnerability_block(block: str) -> dict:
     if m:
         vuln['cwe'] = m.group(1)
 
-    # OWASP
-    m = re.search(r'OWASP\s+(A\d+\s+[\w\s]+?)(?:\s+Last Time (?:Tested|Detected))', block)
+    # OWASP — value like "A3 Injection" or "A03:2021 Injection"
+    m = re.search(r'OWASP\s+(A\d+(?::\d{4})?\s+[\w\s&/,()-]+?)' + _META_TERM, block)
     if m:
         vuln['owasp'] = m.group(1).strip()
 
     # WASC
-    m = re.search(r'WASC\s+(WASC-\d+\s+[\w\s]+?)(?:\s+Times Detected)', block)
+    m = re.search(r'WASC\s+(WASC-\d+\s+[\w\s&/,()-]+?)' + _META_TERM, block)
     if m:
         vuln['wasc'] = m.group(1).strip()
     else:
-        m = re.search(r'WASC\s+(-)\s+Times', block)
+        m = re.search(r'WASC\s+(-)' + _META_TERM, block)
         if m:
             vuln['wasc'] = '-'
 
@@ -277,20 +312,26 @@ def parse_vulnerability_block(block: str) -> dict:
     if m:
         vuln['cvss_attack_vector'] = m.group(1)
 
-    # Threat
-    threat_m = re.search(r'\bThreat\b\n(.*?)(?=\n\s*Impact\b)', block, re.DOTALL)
-    if threat_m:
-        vuln['threat'] = threat_m.group(1).strip()
+    # Body sections — order-independent. Each section runs from its own label
+    # to the next *other* known section label, or end of block. This works
+    # regardless of which optional sections are present or in what order.
+    _SECTION_NAMES = ('Threat', 'Impact', 'Solution', 'Detection Information',
+                      'Results', 'Payloads', 'Compliance', 'Description',
+                      'Note', 'References', 'Consequence', 'Patches', 'Patch')
 
-    # Impact
-    impact_m = re.search(r'\bImpact\b\n(.*?)(?=\n\s*Solution\b)', block, re.DOTALL)
-    if impact_m:
-        vuln['impact'] = impact_m.group(1).strip()
+    def _extract_section(name: str) -> Optional[str]:
+        others = [n for n in _SECTION_NAMES if n != name]
+        terminator = r'\n\s*(?:' + '|'.join(re.escape(n) for n in others) + r')\b|\Z'
+        pat = r'\b' + re.escape(name) + r'\b\n(.*?)(?=' + terminator + ')'
+        sm = re.search(pat, block, re.DOTALL)
+        return sm.group(1).strip() if sm else None
 
-    # Solution
-    solution_m = re.search(r'\bSolution\b\n(.*?)(?=\n\s*(?:Detection Information|Results)\b)', block, re.DOTALL)
-    if solution_m:
-        vuln['solution'] = solution_m.group(1).strip()
+    if (val := _extract_section('Threat')) is not None:
+        vuln['threat'] = val
+    if (val := _extract_section('Impact')) is not None:
+        vuln['impact'] = val
+    if (val := _extract_section('Solution')) is not None:
+        vuln['solution'] = val
 
     # Detection Information - Parameter
     param_m = re.search(r'Parameter\s+(.*?)(?=\nAuthentication\b)', block, re.DOTALL)
@@ -319,17 +360,20 @@ def parse_vulnerability_block(block: str) -> dict:
         req_text = re.sub(r'Click this link to try.*?visible proof\.?', '', req_text, flags=re.DOTALL).strip()
         vuln['request'] = req_text
 
-    # Payloads - Response
-    resp_m = re.search(r'#1 Response\n(.*?)(?=\n\d{5,7}\s+|\nInformation Disclosure|\nInformation Gathered|\nScan Diagnostics|\nCross-Site Scripting|\nPath Disclosure|$)', block, re.DOTALL)
+    # Payloads - Response. Blocks are pre-split per entry, so end-of-block is
+    # the safe terminator. Defensive: also stop at any next QID-line that may
+    # have leaked (e.g. malformed page break).
+    resp_m = re.search(r'#1 Response\n(.*?)(?=\n\d{5,7}\s+\S|\Z)', block, re.DOTALL)
     if resp_m:
         resp_text = resp_m.group(1).strip()
         resp_text = re.sub(r'\n?\*\s+The reflected string.*$', '', resp_text, flags=re.DOTALL).strip()
         vuln['response'] = resp_text
 
     # Results section (for Information Gathered items)
-    results_m = re.search(r'\bResults\b\n(.*?)(?=\n\d{5,7}\s+|\nInformation|\nScan Diagnostics|$)', block, re.DOTALL)
-    if results_m and 'request' not in vuln:
-        vuln['results'] = results_m.group(1).strip()
+    if 'request' not in vuln:
+        results_val = _extract_section('Results')
+        if results_val:
+            vuln['results'] = results_val
 
     return vuln
 
@@ -377,6 +421,13 @@ def parse_qualys_pdf(pdf_path: str) -> dict:
 
     unique_vulns.sort(key=sort_key)
 
+    # Propagate report-level OWASP edition into each vuln so URL lookups can
+    # pick the right map without restructuring the DOCX layer.
+    edition = header.get('owasp_edition')
+    if edition:
+        for v in unique_vulns:
+            v['owasp_edition'] = edition
+
     return {
         'header': header,
         'vulnerabilities': unique_vulns,
@@ -387,19 +438,33 @@ def parse_qualys_pdf(pdf_path: str) -> dict:
 # DOCX Generation
 # ---------------------------------------------------------------------------
 
-# OWASP Top 10 2021 URL mapping
-OWASP_URLS = {
-    'A1':  'https://owasp.org/Top10/A01_2021-Broken_Access_Control/',
-    'A2':  'https://owasp.org/Top10/A02_2021-Cryptographic_Failures/',
-    'A3':  'https://owasp.org/Top10/A03_2021-Injection/',
-    'A4':  'https://owasp.org/Top10/A04_2021-Insecure_Design/',
-    'A5':  'https://owasp.org/Top10/A05_2021-Security_Misconfiguration/',
-    'A6':  'https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/',
-    'A7':  'https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/',
-    'A8':  'https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/',
-    'A9':  'https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/',
-    'A10': 'https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_(SSRF)/',
+OWASP_URLS_BY_EDITION = {
+    '2021': {
+        'A1':  'https://owasp.org/Top10/A01_2021-Broken_Access_Control/',
+        'A2':  'https://owasp.org/Top10/A02_2021-Cryptographic_Failures/',
+        'A3':  'https://owasp.org/Top10/A03_2021-Injection/',
+        'A4':  'https://owasp.org/Top10/A04_2021-Insecure_Design/',
+        'A5':  'https://owasp.org/Top10/A05_2021-Security_Misconfiguration/',
+        'A6':  'https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/',
+        'A7':  'https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/',
+        'A8':  'https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/',
+        'A9':  'https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/',
+        'A10': 'https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_(SSRF)/',
+    },
+    '2017': {
+        'A1':  'https://owasp.org/www-project-top-ten/2017/A1_2017-Injection',
+        'A2':  'https://owasp.org/www-project-top-ten/2017/A2_2017-Broken_Authentication',
+        'A3':  'https://owasp.org/www-project-top-ten/2017/A3_2017-Sensitive_Data_Exposure',
+        'A4':  'https://owasp.org/www-project-top-ten/2017/A4_2017-XML_External_Entities_(XXE)',
+        'A5':  'https://owasp.org/www-project-top-ten/2017/A5_2017-Broken_Access_Control',
+        'A6':  'https://owasp.org/www-project-top-ten/2017/A6_2017-Security_Misconfiguration',
+        'A7':  'https://owasp.org/www-project-top-ten/2017/A7_2017-Cross-Site_Scripting_(XSS)',
+        'A8':  'https://owasp.org/www-project-top-ten/2017/A8_2017-Insecure_Deserialization',
+        'A9':  'https://owasp.org/www-project-top-ten/2017/A9_2017-Using_Components_with_Known_Vulnerabilities',
+        'A10': 'https://owasp.org/www-project-top-ten/2017/A10_2017-Insufficient_Logging%26Monitoring',
+    },
 }
+DEFAULT_OWASP_EDITION = '2021'
 
 # WASC Threat Classification URL mapping
 WASC_URLS = {
@@ -416,14 +481,22 @@ WASC_URLS = {
 }
 
 
-def get_owasp_url(owasp_value):
-    """Get OWASP reference URL from a value like 'A3 Injection'."""
+def get_owasp_url(owasp_value, edition=None):
+    """Get OWASP reference URL from a value like 'A3 Injection'.
+
+    `edition` is the OWASP Top 10 year ('2017' or '2021'), as detected from the
+    report. Falls back to DEFAULT_OWASP_EDITION when unknown. Returns None for
+    unrecognized codes/editions rather than raising.
+    """
     if not owasp_value:
         return None
     m = re.match(r'(A\d+)', owasp_value)
-    if m:
-        return OWASP_URLS.get(m.group(1))
-    return None
+    if not m:
+        return None
+    edition_map = OWASP_URLS_BY_EDITION.get(edition or DEFAULT_OWASP_EDITION)
+    if not edition_map:
+        return None
+    return edition_map.get(m.group(1))
 
 
 def get_wasc_url(wasc_value):
@@ -573,7 +646,7 @@ def create_details_table(doc, vuln: dict):
     if vuln.get('cwe'):
         rows_data.append(('CWE', vuln['cwe'], get_cwe_url(vuln['cwe'])))
     if vuln.get('owasp'):
-        rows_data.append(('OWASP', vuln['owasp'], get_owasp_url(vuln['owasp'])))
+        rows_data.append(('OWASP', vuln['owasp'], get_owasp_url(vuln['owasp'], vuln.get('owasp_edition'))))
     if vuln.get('wasc') and vuln['wasc'] != '-':
         rows_data.append(('WASC', vuln['wasc'], get_wasc_url(vuln['wasc'])))
     if vuln.get('cvss_base'):
