@@ -103,6 +103,16 @@ header {
     font-size: 1.1rem;
 }
 
+/* .alert sets display:flex, which would otherwise override [hidden]. */
+.alert[hidden] {
+    display: none;
+}
+
+#fileError {
+    margin-top: 12px;
+    margin-bottom: 0;
+}
+
 /* === Upload Section === */
 .upload-section {
     background: var(--surface);
