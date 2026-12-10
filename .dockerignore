@@ -10,3 +10,7 @@ demo.mypits.org9343_VA 1.pdf
 .env
 .venv
 venv
+tests
+pytest.ini
+requirements-dev.txt
+.pytest_cache
