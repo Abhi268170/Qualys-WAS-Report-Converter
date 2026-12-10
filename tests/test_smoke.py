@@ -3,6 +3,8 @@ generator and the web upload flow. See tests/make_sample_pdf.py for the data."""
 import io
 import re
 
+import pytest
+
 from docx import Document
 
 import app as webapp
@@ -78,3 +80,52 @@ def test_upload_convert_and_download(sample_pdf, tmp_path, monkeypatch):
     download = client.get(link)
     assert download.status_code == 200
     assert download.data[:2] == b"PK"  # a DOCX file is a zip archive
+
+
+@pytest.mark.parametrize(
+    "filename, expected",
+    [
+        ("sample.pdf", "sample.pdf"),
+        ("my report.PDF", "my_report.PDF"),
+        ("报告 v2.pdf", "v2.pdf"),
+        ("报告.pdf", "report.pdf"),
+        ("_.pdf", "report.pdf"),
+    ],
+)
+def test_safe_pdf_name(filename, expected):
+    assert webapp.safe_pdf_name(filename) == expected
+
+
+@pytest.mark.parametrize(
+    "filename, saved_suffix, output_name",
+    [
+        ("sample.pdf", "_sample.pdf", "sample_Report.docx"),
+        ("报告.pdf", "_report.pdf", "report_Report.docx"),
+    ],
+)
+def test_upload_output_names(sample_pdf, tmp_path, monkeypatch,
+                             filename, saved_suffix, output_name):
+    uploads = tmp_path / "uploads"
+    outputs = tmp_path / "outputs"
+    uploads.mkdir()
+    outputs.mkdir()
+    monkeypatch.setattr(webapp, "UPLOAD_FOLDER", str(uploads))
+    monkeypatch.setattr(webapp, "OUTPUT_FOLDER", str(outputs))
+    client = webapp.app.test_client()
+
+    response = client.post(
+        "/convert",
+        data={"pdf_file": (io.BytesIO(sample_pdf.read_bytes()), filename)},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    page = response.get_data(as_text=True)
+
+    saved = [p.name for p in uploads.iterdir()]
+    assert len(saved) == 1 and saved[0].endswith(saved_suffix)
+
+    link = re.search(r'href="(/download/[^"]+)"', page).group(1)
+    assert link.endswith("/" + output_name)
+    download = client.get(link)
+    assert download.status_code == 200
+    assert output_name in download.headers["Content-Disposition"]

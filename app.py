@@ -34,6 +34,20 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
+def safe_pdf_name(filename, fallback='report'):
+    """Return a filesystem-safe name for an uploaded PDF.
+
+    secure_filename() drops non-ASCII characters, so a name such as
+    '报告.pdf' becomes just 'pdf', with no base name and no extension.
+    In that case fall back to '<fallback>.pdf'.
+    """
+    cleaned = secure_filename(filename)
+    base, ext = os.path.splitext(cleaned)
+    if not base or not ext:
+        return f'{fallback}.pdf'
+    return cleaned
+
+
 def find_template():
     """Find the DOCX template file."""
     candidates = [
@@ -81,7 +95,7 @@ def convert():
 
     # Save uploaded file
     job_id = str(uuid.uuid4())[:8]
-    original_name = secure_filename(file.filename)
+    original_name = safe_pdf_name(file.filename)
     pdf_path = os.path.join(UPLOAD_FOLDER, f'{job_id}_{original_name}')
     file.save(pdf_path)
 
