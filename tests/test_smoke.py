@@ -78,3 +78,22 @@ def test_upload_convert_and_download(sample_pdf, tmp_path, monkeypatch):
     download = client.get(link)
     assert download.status_code == 200
     assert download.data[:2] == b"PK"  # a DOCX file is a zip archive
+
+
+def test_upload_over_size_limit_redirects_with_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(webapp, "UPLOAD_FOLDER", str(tmp_path))
+    monkeypatch.setattr(webapp, "OUTPUT_FOLDER", str(tmp_path))
+    monkeypatch.setitem(webapp.app.config, "MAX_CONTENT_LENGTH", 1024)
+    client = webapp.app.test_client()
+
+    response = client.post(
+        "/convert",
+        data={"pdf_file": (io.BytesIO(b"%PDF-" + b"0" * 4096), "big.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/"
+    assert list(tmp_path.iterdir()) == []  # nothing was saved
+
+    page = client.get("/").get_data(as_text=True)
+    assert "The upload is too large. The maximum size is 1 KB." in page
