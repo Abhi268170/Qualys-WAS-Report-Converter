@@ -302,8 +302,9 @@ def parse_vulnerability_block(block: str) -> dict:
     if m:
         vuln['cvss_base'] = m.group(1)
 
-    # CVSS V3 Temporal
-    m = re.search(r'CVSS V3 Temporal([\d.]+)', block)
+    # CVSS V3 Temporal — the score may follow the label directly
+    # ("Temporal5.5") or after spaces ("Temporal 5.5"), but stays on the line.
+    m = re.search(r'CVSS V3 Temporal[ \t]*([\d.]+)', block)
     if m:
         vuln['cvss_temporal'] = m.group(1)
 

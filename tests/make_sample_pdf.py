@@ -40,8 +40,13 @@ COVER = [
 
 def finding(qid, title, status, path, number, severity, unique, group, cwe,
             owasp, wasc, cvss, threat, impact, solution, param, request,
-            response):
-    """Return the text lines of one vulnerability entry."""
+            response, temporal_gap="", temporal=None):
+    """Return the text lines of one vulnerability entry.
+
+    temporal_gap is the text between "CVSS V3 Temporal" and its score. Real
+    extractions produce both "Temporal5.5" (the default) and "Temporal 5.5".
+    temporal is the temporal score; it defaults to the base score (cvss).
+    """
     return [
         f"{qid} {title} {APP} {status}",
         f"URL: {HOST}{path}",
@@ -51,7 +56,7 @@ def finding(qid, title, status, path, number, severity, unique, group, cwe,
         f"CWE {cwe} Last Time Detected {STAMP}",
         f"OWASP {owasp} Last Time Tested {STAMP}",
         f"WASC {wasc} Times Detected 2",
-        f"CVSS V3 Base {cvss} CVSS V3 Temporal{cvss} CVSS V3 Attack Vector Network",
+        f"CVSS V3 Base {cvss} CVSS V3 Temporal{temporal_gap}{cvss if temporal is None else temporal} CVSS V3 Attack Vector Network",
         "Details",
         "Threat",
         *threat,
@@ -107,6 +112,7 @@ ENTRIES = [
         "It has been detected by exploiting the parameter next of the URL.",
         [f"GET {HOST}/login?next=https://evil.example.test/", f"Referer: {HOST}/"],
         ["HTTP/1.1 302 Found", "Location: https://evil.example.test/"],
+        temporal_gap=" ",
     ),
     ["Confirmed Vulnerabilities (2)"],
     finding(

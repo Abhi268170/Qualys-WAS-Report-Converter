@@ -3,10 +3,12 @@ generator and the web upload flow. See tests/make_sample_pdf.py for the data."""
 import io
 import re
 
+import pytest
 from docx import Document
 
 import app as webapp
-from qualys_to_docx import generate_docx, parse_qualys_pdf
+from qualys_to_docx import generate_docx, parse_qualys_pdf, parse_vulnerability_block
+from tests.make_sample_pdf import finding
 
 
 def test_parse_sample_report(sample_pdf):
@@ -39,8 +41,38 @@ def test_parse_sample_report(sample_pdf):
     assert "Click this link" not in first["request"]
     assert first["response"].endswith("</body></html>")
 
+    # The sample has both "Temporal6.1" and "Temporal 6.1" (Open Redirect).
+    for v in vulns:
+        assert v["cvss_temporal"] == v["cvss_base"]
+        assert v["cvss_attack_vector"] == "Network"
+
     # Page chrome must not leak into any parsed field.
     assert "SYNTHETIC SAMPLE" not in repr(vulns)
+
+
+def _sample_block(temporal_gap):
+    lines = finding(
+        "150051", "Open Redirect Vulnerability", "New", "/login?next=home", 1004,
+        "Potential Vulnerability - Level 4",
+        "00000000-aaaa-4bbb-8ccc-000000000004", "Path Disclosure",
+        "CWE-601", "A1 Broken Access Control", "-", "6.1",
+        ["Threat text."], ["Impact text."], ["Solution text."],
+        "Parameter text.", ["GET /"], ["HTTP/1.1 302 Found"],
+        temporal_gap=temporal_gap, temporal="5.5",
+    )
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("temporal_gap", ["", " ", "  "])
+def test_parse_cvss_temporal_with_and_without_space(temporal_gap):
+    block = _sample_block(temporal_gap)
+    assert f"CVSS V3 Base 6.1 CVSS V3 Temporal{temporal_gap}5.5 CVSS" in block
+
+    vuln = parse_vulnerability_block(block)
+
+    assert vuln["cvss_base"] == "6.1"
+    assert vuln["cvss_temporal"] == "5.5"
+    assert vuln["cvss_attack_vector"] == "Network"
 
 
 def test_generate_docx_from_sample(sample_pdf, tmp_path):
