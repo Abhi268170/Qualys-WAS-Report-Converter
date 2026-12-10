@@ -164,8 +164,18 @@ ENTRIES = [
 ]
 
 
-def write_sample_pdf(output_path):
-    """Write the synthetic report to output_path and return the path."""
+# A scan with no Confirmed or Potential findings: only the Information Gathered
+# section (the last two entries above). The parser drops it, so no findings remain.
+NO_FINDINGS_ENTRIES = ENTRIES[-2:]
+
+
+def write_sample_pdf(output_path, findings=True):
+    """Write the synthetic report to output_path and return the path.
+
+    With ``findings=False`` the report contains only Information Gathered
+    entries, which the converter drops, so it yields zero vulnerabilities.
+    """
+    entries = ENTRIES if findings else NO_FINDINGS_ENTRIES
     width, height = letter
     left, top, bottom, leading = 40, height - 60, 70, 11
     pdf = canvas.Canvas(str(output_path), pagesize=letter, invariant=1)
@@ -185,7 +195,7 @@ def write_sample_pdf(output_path):
     pdf.showPage()
 
     y = start_page()
-    for entry in ENTRIES:
+    for entry in entries:
         for line in entry:
             if y < bottom:
                 pdf.showPage()
