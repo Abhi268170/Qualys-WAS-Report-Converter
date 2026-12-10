@@ -12,7 +12,7 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
-from qualys_to_docx import parse_qualys_pdf, generate_docx
+from qualys_to_docx import parse_qualys_pdf, generate_docx, find_default_template
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'qualys-converter-dev-key')
@@ -36,14 +36,7 @@ def allowed_file(filename):
 
 def find_template():
     """Find the DOCX template file."""
-    candidates = [
-        os.path.join(TEMPLATE_FOLDER_PATH, 'Saferpay_Vulnerability_Report - Copy.docx'),
-        os.path.join(TEMPLATE_FOLDER_PATH, 'template.docx'),
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            return path
-    return None
+    return find_default_template([TEMPLATE_FOLDER_PATH])
 
 
 def cleanup_old_files(folder, max_age_seconds=3600):

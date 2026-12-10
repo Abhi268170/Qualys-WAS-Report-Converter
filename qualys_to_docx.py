@@ -27,6 +27,28 @@ from docx.oxml import OxmlElement
 # PDF Parsing
 # ---------------------------------------------------------------------------
 
+DEFAULT_TEMPLATE_NAMES = (
+    "Saferpay_Vulnerability_Report - Copy.docx",
+    "template.docx",
+)
+
+
+def find_default_template(folders=None) -> Optional[str]:
+    """Return the first default template found in `folders`, or None.
+
+    Folders are searched in order, and within each folder the names in
+    DEFAULT_TEMPLATE_NAMES in order. Defaults to this module's folder.
+    """
+    if folders is None:
+        folders = [os.path.dirname(os.path.abspath(__file__))]
+    for folder in folders:
+        for name in DEFAULT_TEMPLATE_NAMES:
+            path = os.path.join(folder, name)
+            if os.path.exists(path):
+                return path
+    return None
+
+
 CONFIDENTIAL_MARKER = "CONFIDENTIAL AND PROPRIETARY INFORMATION."
 
 
@@ -993,16 +1015,10 @@ def main():
         output_docx = f"{base}_Report.docx"
 
     # Use the Saferpay template if available
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    template_candidates = [
-        os.path.join(script_dir, "Saferpay_Vulnerability_Report - Copy.docx"),
-        os.path.join(os.getcwd(), "Saferpay_Vulnerability_Report - Copy.docx"),
-    ]
-    template_path = None
-    for t in template_candidates:
-        if os.path.exists(t):
-            template_path = t
-            break
+    template_path = find_default_template([
+        os.path.dirname(os.path.abspath(__file__)),
+        os.getcwd(),
+    ])
 
     print(f"Input:    {input_pdf}")
     print(f"Template: {template_path or '(none - using default styles)'}")

@@ -78,3 +78,14 @@ def test_upload_convert_and_download(sample_pdf, tmp_path, monkeypatch):
     download = client.get(link)
     assert download.status_code == 200
     assert download.data[:2] == b"PK"  # a DOCX file is a zip archive
+
+
+def test_find_default_template_none(tmp_path):
+    from qualys_to_docx import find_default_template
+    assert find_default_template([str(tmp_path)]) is None
+
+
+def test_find_default_template_template_docx(tmp_path):
+    from qualys_to_docx import find_default_template
+    (tmp_path / "template.docx").write_bytes(b"x")
+    assert find_default_template([str(tmp_path)]) == str(tmp_path / "template.docx")
