@@ -11,3 +11,4 @@ outputs/*
 *.pdf
 *.docx
 .DS_Store
+.pytest_cache/
