@@ -10,6 +10,7 @@ from flask import (
     Flask, render_template, request, redirect, url_for,
     send_file, flash, jsonify
 )
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 from qualys_to_docx import parse_qualys_pdf, generate_docx
@@ -53,6 +54,26 @@ def cleanup_old_files(folder, max_age_seconds=3600):
         filepath = os.path.join(folder, filename)
         if os.path.isfile(filepath) and now - os.path.getmtime(filepath) > max_age_seconds:
             os.remove(filepath)
+
+
+def format_size(num_bytes):
+    """Format a byte count for display, e.g. 52428800 -> '50 MB'."""
+    for unit in ('bytes', 'KB', 'MB', 'GB'):
+        if num_bytes < 1024 or unit == 'GB':
+            break
+        num_bytes /= 1024
+    return f'{num_bytes:g} {unit}'
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def handle_too_large(e):
+    """Send an oversized upload back to the form instead of a bare 413 page."""
+    limit = app.config.get('MAX_CONTENT_LENGTH')
+    if limit:
+        flash(f'The upload is too large. The maximum size is {format_size(limit)}.', 'error')
+    else:
+        flash('The upload is too large.', 'error')
+    return redirect(url_for('index'))
 
 
 @app.route('/')
