@@ -59,6 +59,10 @@
                         <span id="fileSize"></span>
                     </div>
                 </div>
+                <div class="alert alert-error" id="fileError" role="alert" hidden>
+                    <span class="alert-icon">&#10007;</span>
+                    <span id="fileErrorText"></span>
+                </div>
 
                 <details class="options-panel">
                     <summary>Advanced Options</summary>
@@ -108,19 +112,58 @@
             dropZone.classList.remove('dragover');
         });
 
+        const fileError = document.getElementById('fileError');
+        const fileErrorText = document.getElementById('fileErrorText');
+
+        // Mirrors allowed_file() in app.py. The accept attribute does not
+        // apply to dropped files, so check the extension here as well.
+        function isPdf(file) {
+            return /\.pdf$/i.test(file.name);
+        }
+
+        function showError(message) {
+            fileErrorText.textContent = message;
+            fileError.hidden = false;
+        }
+
+        function clearError() {
+            fileErrorText.textContent = '';
+            fileError.hidden = true;
+        }
+
+        function clearSelection() {
+            fileInput.value = '';
+            fileName.textContent = '';
+            fileSize.textContent = '';
+            fileInfo.style.display = 'none';
+            dropZone.classList.remove('has-file');
+        }
+
+        function handleFiles(files) {
+            if (!files || !files.length) {
+                return;
+            }
+            const file = files[0];
+            if (!isPdf(file)) {
+                clearSelection();
+                showError(`"${file.name}" is not a PDF. Please choose a Qualys WAS PDF report.`);
+                return;
+            }
+            clearError();
+            if (fileInput.files !== files) {
+                fileInput.files = files;
+            }
+            showFileInfo(file);
+        }
+
         dropZone.addEventListener('drop', (e) => {
             e.preventDefault();
             dropZone.classList.remove('dragover');
-            if (e.dataTransfer.files.length) {
-                fileInput.files = e.dataTransfer.files;
-                showFileInfo(e.dataTransfer.files[0]);
-            }
+            handleFiles(e.dataTransfer.files);
         });
 
         fileInput.addEventListener('change', () => {
-            if (fileInput.files.length) {
-                showFileInfo(fileInput.files[0]);
-            }
+            handleFiles(fileInput.files);
         });
 
         function showFileInfo(file) {
@@ -131,7 +174,14 @@
             dropZone.classList.add('has-file');
         }
 
-        form.addEventListener('submit', () => {
+        form.addEventListener('submit', (e) => {
+            const file = fileInput.files[0];
+            if (file && !isPdf(file)) {
+                e.preventDefault();
+                clearSelection();
+                showError(`"${file.name}" is not a PDF. Please choose a Qualys WAS PDF report.`);
+                return;
+            }
             convertBtn.querySelector('.btn-text').style.display = 'none';
             convertBtn.querySelector('.btn-loading').style.display = 'inline-flex';
             convertBtn.disabled = true;
