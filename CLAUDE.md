@@ -46,3 +46,13 @@ Use Python 3.11, the version in the `Dockerfile`.
 2. Open `/`, set the file input `#pdfFile` to the sample and click `#convertBtn`.
 3. The result page shows the application name, four findings and a download
    link. An invalid upload returns to `/` with a flash message.
+
+## Running the tests
+
+From the repository root, run:
+
+```
+pytest
+```
+
+`pytest.ini` points pytest at `tests/`, so no other arguments are needed.
